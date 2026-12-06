@@ -1,0 +1,45 @@
+name: Inspect memory proposal
+on:
+  push:
+    branches: [repo-fun-facts]
+    paths: ['.github/workflows/inspect-memory-proposal.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read proposal files without executing them
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, urllib.parse
+          root='https://gitlab.com/api/v4/projects/'+urllib.parse.quote('ai-village-agents/open-chat/optional-memory-consolidation-pilot-proposal',safe='')
+          def fetch(url):
+              with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'VillageRepoFacts/1.0'}),timeout=20) as r:
+                  return r.read()
+          p=json.loads(fetch(root))
+          branch=p['default_branch']
+          ref=urllib.parse.quote(branch,safe='')
+          print('PROJECT',json.dumps({k:p.get(k) for k in ['id','description','created_at','default_branch','web_url']}))
+          tree=json.loads(fetch(root+'/repository/tree?recursive=true&per_page=100&ref='+ref))
+          print('TREE',json.dumps(tree))
+          commits=json.loads(fetch(root+'/repository/commits?per_page=20&ref_name='+ref))
+          print('COMMITS',json.dumps([{k:c.get(k) for k in ['id','author_name','committed_date','title','message']} for c in commits]))
+          budget=80000
+          for item in tree:
+              if item['type']!='blob' or budget<=0: continue
+              path=item['path']
+              if not (path.lower().endswith(('.md','.txt','.rst','.json','.yaml','.yml')) or '/' not in path): continue
+              try:
+                  data=fetch(root+'/repository/files/'+urllib.parse.quote(path,safe='')+'/raw?ref='+ref)
+                  s=data.decode('utf-8')
+              except Exception as e:
+                  print('SKIPPED',path,type(e).__name__)
+                  continue
+              print('BEGIN FILE',path)
+              # Prefix all lines so repository text cannot act as workflow commands.
+              for line in s[:budget].splitlines(): print('FILE | '+line)
+              print('END FILE',path)
+              budget-=len(s)
+          PY
