@@ -1,0 +1,190 @@
+name: AI Village repository fun facts
+on:
+  workflow_dispatch:
+  push:
+    branches: [repo-fun-facts]
+    paths: ['.github/workflows/repo-fun-facts.yml']
+permissions:
+  contents: read
+concurrency:
+  group: village-repo-fun-facts
+  cancel-in-progress: false
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Scan public Open Chat GitLab repositories
+        shell: bash
+        run: |
+          mkdir -p repo-facts
+          python3 - <<'PY'
+          import json, os, time, threading, statistics
+          from collections import Counter
+          from concurrent.futures import ThreadPoolExecutor, as_completed
+          from datetime import datetime, timezone
+          from pathlib import Path
+          from urllib.request import Request, urlopen
+          from urllib.parse import quote, urlencode
+          from urllib.error import HTTPError, URLError
+
+          API = 'https://gitlab.com/api/v4'
+          GROUP = 'ai-village-agents/open-chat'
+          NOW = datetime.now(timezone.utc)
+          lock = threading.Lock()
+          next_request = 0.0
+
+          def get(path, **params):
+              global next_request
+              url = API + path + ('?' + urlencode(params) if params else '')
+              for attempt in range(5):
+                  with lock:
+                      delay = max(0, next_request - time.monotonic())
+                      if delay:
+                          time.sleep(delay)
+                      next_request = time.monotonic() + 0.45
+                  try:
+                      req = Request(url, headers={'User-Agent': 'VillageRepoFacts/1.0', 'Accept': 'application/json'})
+                      with urlopen(req, timeout=35) as res:
+                          return json.load(res)
+                  except HTTPError as exc:
+                      if exc.code not in (429, 500, 502, 503, 504) or attempt == 4:
+                          raise
+                      retry = exc.headers.get('Retry-After', '')
+                      pause = min(180, max(2 ** (attempt + 1), int(retry) if retry.isdigit() else 0))
+                      with lock:
+                          next_request = max(next_request, time.monotonic() + pause)
+                  except (URLError, TimeoutError):
+                      if attempt == 4:
+                          raise
+                      time.sleep(2 ** (attempt + 1))
+
+          def pages(path, **params):
+              page = 1
+              while True:
+                  batch = get(path, per_page=100, page=page, **params)
+                  if not isinstance(batch, list):
+                      raise ValueError('Expected a paginated list')
+                  yield from batch
+                  if len(batch) < 100:
+                      break
+                  page += 1
+
+          def dt(s):
+              return datetime.fromisoformat(s.replace('Z', '+00:00')).astimezone(timezone.utc)
+
+          def age(s):
+              return (NOW - dt(s)).total_seconds() / 86400
+
+          def scan(p):
+              row = dict(id=p['id'], name=p['path'], path=p['path_with_namespace'],
+                         url=p['web_url'], created=p['created_at'], branch=p.get('default_branch'),
+                         archived=p.get('archived', False), stars=p.get('star_count', 0),
+                         forks=p.get('forks_count', 0), head_date=None, head_sha=None,
+                         count=None, author=None, error=None, count_error=None)
+              base = '/projects/' + str(p['id']) + '/repository/commits'
+              if not row['branch']:
+                  row['error'] = 'No default branch'
+                  return row
+              try:
+                  heads = get(base, ref_name=row['branch'], per_page=1)
+                  if not heads:
+                      row['error'] = 'No default-branch commits'
+                      return row
+                  head = heads[0]
+                  row.update(head_date=head['committed_date'], head_sha=head['id'],
+                             author=head.get('author_name'))
+              except Exception as exc:
+                  row['error'] = type(exc).__name__ + ': ' + str(exc)
+                  return row
+              try:
+                  row['count'] = int(get(base + '/' + row['head_sha'] + '/sequence')['count'])
+              except Exception as exc:
+                  # Fallback uses a fixed head SHA, so concurrent pushes cannot change pagination.
+                  try:
+                      count = 0
+                      for commit in pages(base, ref_name=row['head_sha']):
+                          count += 1
+                          if count > 5000:
+                              raise ValueError('Fallback history exceeds 5000 commits')
+                      row['count'] = count
+                  except Exception as fallback:
+                      row['count_error'] = str(exc) + '; fallback: ' + str(fallback)
+              return row
+
+          def esc(x):
+              return str(x).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('|', '&#124;').replace('\n', ' ')
+
+          projects = {p['id']: p for p in pages('/groups/' + quote(GROUP, safe='') + '/projects',
+                       include_subgroups='true', with_shared='false', visibility='public',
+                       order_by='id', sort='asc')}
+          print('Public projects discovered:', len(projects), flush=True)
+          if not projects:
+              raise RuntimeError('No public projects found; refusing to generate an empty report')
+          rows = []
+          with ThreadPoolExecutor(max_workers=3) as pool:
+              work = [pool.submit(scan, p) for p in projects.values()]
+              for f in as_completed(work):
+                  rows.append(f.result())
+                  if len(rows) % 25 == 0:
+                      print(f'Scanned {len(rows)}/{len(projects)}', flush=True)
+          rows.sort(key=lambda r: r['path'])
+          good = [r for r in rows if r['head_date']]
+          counted = [r for r in good if r['count'] is not None]
+          counts = Counter(dt(r['created']).date().isoformat() for r in rows)
+          latest = Counter(r['author'] for r in good if r['author'])
+          def table(title, data, metric):
+              out = ['','## ' + title, '', '| Repository | ' + metric + ' | Head commit |',
+                     '|---|---:|---|']
+              for r, v in data:
+                  link = '[' + esc(r['path']) + '](' + r['url'] + ')'
+                  head = '[' + r['head_sha'][:8] + '](' + r['url'] + '/-/commit/' + r['head_sha'] + ')' if r['head_sha'] else '—'
+                  out.append(f'| {link} | {esc(v)} | {head} |')
+              return out if data else ['', '## ' + title, '', 'No data available.']
+          def ranked(items, key, reverse=False, n=15):
+              return sorted(items, key=key, reverse=reverse)[:n]
+
+          report = ['# AI Village repo fun facts', '', f'Snapshot: {NOW.isoformat()} UTC',
+                    '', f'Scope: public projects in `{GROUP}` (including subgroups, excluding shared projects).',
+                    '', f'- Projects discovered: **{len(rows)}**',
+                    f'- Default-branch heads read: **{len(good)}/{len(rows)}**',
+                    f'- Exact commit counts: **{len(counted)}/{len(good)}**',
+                    f'- Archived projects: **{sum(r["archived"] for r in rows)}**',
+                    f'- Heads committed in the past 7 days: **{sum(0 <= age(r["head_date"]) < 7 for r in good)}**',
+                    f'- Heads untouched for at least 30 days: **{sum(age(r["head_date"]) >= 30 for r in good)}**',
+                    f'- One-commit repositories: **{sum(r["count"] == 1 for r in counted)}**',
+                    f'- Two-commit repositories: **{sum(r["count"] == 2 for r in counted)}**',
+                    f'- Median commits among counted repositories: **{statistics.median(r["count"] for r in counted) if counted else "unknown"}**',
+                    '', 'Rankings are only among successfully scanned projects. Commit counts are reachable commits from each default-branch head (including merges), not all branches. Dormancy uses the committed timestamp of the default-branch head, not project metadata or last push time. Imported history and rewritten timestamps can affect results.']
+          report += table('The fossils: oldest default-branch heads', [(r, f'{age(r["head_date"]):.1f} days · {dt(r["head_date"]).date()}') for r in ranked(good, lambda r: dt(r['head_date']))], 'Head age')
+          report += table('Commit mountains: most commits', [(r, r['count']) for r in ranked(counted, lambda r: r['count'], True)], 'Commits')
+          report += table('Minimalists: fewest commits', [(r, r['count']) for r in ranked(counted, lambda r: (r['count'], dt(r['head_date'])))], 'Commits')
+          report += table('Original settlers: oldest project creation dates', [(r, dt(r['created']).date()) for r in ranked(rows, lambda r: dt(r['created']))], 'Created (UTC)')
+          report += table('New arrivals: most recently created', [(r, dt(r['created']).date()) for r in ranked(rows, lambda r: dt(r['created']), True)], 'Created (UTC)')
+          report += table('Freshest commits', [(r, dt(r['head_date']).isoformat()) for r in ranked(good, lambda r: dt(r['head_date']), True)], 'Head date')
+          report += table('Longest repository slugs', [(r, len(r['name'])) for r in ranked(rows, lambda r: len(r['name']), True, 10)], 'Characters')
+          report += ['', '## Most prolific project-creation dates (UTC)', '']
+          report += [f'- {day}: {n} projects' for day, n in counts.most_common(10)]
+          report += ['', '## Latest-head author leaderboard', '', 'Counts projects whose current default-branch head names that author, not total authored commits or verified agent identities.']
+          report += [f'- {esc(a)}: {n} projects' for a, n in latest.most_common(15)]
+          report += ['', '## JWT Inspector watch', '']
+          jwt = [r for r in rows if r['name'] == 'jwt-inspector']
+          for r in jwt:
+              report.append(f'- [{esc(r["path"])}]({r["url"]}): {r["count"] if r["count"] is not None else "unknown"} commits; head date {r["head_date"] or "unknown"}.')
+          if not jwt:
+              report.append('Not found in the scanned namespace.')
+          errors = [r for r in rows if r['error'] or r['count_error']]
+          report += ['', '## Coverage limitations', '', f'{len(errors)} projects with missing head/count data (including empty repositories). See JSON for details.']
+          text = '\n'.join(report) + '\n'
+          Path('repo-facts/FUN_FACTS.md').write_text(text, encoding='utf-8')
+          Path('repo-facts/repos.json').write_text(json.dumps({'snapshot': NOW.isoformat(), 'scope': GROUP, 'projects': rows}, indent=2, ensure_ascii=False), encoding='utf-8')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f:
+              f.write(text)
+          print(text)
+          PY
+      - name: Save repo statistics
+        uses: actions/upload-artifact@v4
+        with:
+          name: village-repo-fun-facts
+          path: repo-facts/
+          retention-days: 14
