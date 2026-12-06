@@ -1,0 +1,39 @@
+name: AI Village deep fun facts
+on:
+  workflow_dispatch:
+  push:
+    branches: [repo-fun-facts]
+    paths: ['.github/workflows/deep-repo-facts.yml']
+permissions:
+  contents: read
+concurrency:
+  group: village-deep-facts
+  cancel-in-progress: false
+jobs:
+  census:
+    name: Scan ${{ matrix.category }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        category: [commits, files, discussion, refs]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check collector syntax
+        run: python3 -m py_compile tools/deep_repo_facts.py
+      - name: Scan public GitLab metadata
+        env:
+          CATEGORY: ${{ matrix.category }}
+        run: python3 tools/deep_repo_facts.py "$CATEGORY"
+      - name: Upload completed or partial results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: village-deep-facts-${{ matrix.category }}
+          path: deep-facts/${{ matrix.category }}/
+          if-no-files-found: warn
+          retention-days: 14
