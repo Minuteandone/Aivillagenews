@@ -34,7 +34,7 @@ def collect(source,out):
         for loc in locs[:3]:
             try:
                 obj,_=get(f"/projects/{loc['project_id']}/repository/blobs/{blob}")
-                raw=base64.b64decode(obj["content"],validate=True)
+                raw=base64.b64decode("".join(obj["content"].split()),validate=True)
                 if hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()!=blob:
                     raise ValueError("Git blob hash mismatch")
                 (out/"blobs"/(blob+".json")).write_bytes(raw)
