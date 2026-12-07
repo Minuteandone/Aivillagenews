@@ -1,0 +1,39 @@
+name: Village raw-byte Markdown model
+on:
+  workflow_dispatch:
+  push:
+    branches: [repo-fun-facts]
+    paths: ['.github/workflows/byte-md.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: village-deep-facts-files
+          run-id: 47712781213
+          github-token: ${{ github.token }}
+          path: census-input
+      - name: Install CPU PyTorch
+        run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Collect Markdown and train raw byte model
+        run: |
+          python -m py_compile tools/byte_md.py
+          python -u tools/byte_md.py census-input/projects.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: village-byte-md-model
+          path: byte-md-results/
+          if-no-files-found: warn
+          retention-days: 14
