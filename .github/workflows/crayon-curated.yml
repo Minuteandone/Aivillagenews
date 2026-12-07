@@ -1,0 +1,51 @@
+name: Villagerooms curated Crayon
+on:
+  workflow_dispatch:
+  push:
+    branches: [repo-fun-facts]
+    paths: ['.github/workflows/crayon-curated.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  crayon:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [control, position]
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: villagerooms-crayon-bmp
+          run-id: 47918401717
+          github-token: ${{ github.token }}
+          path: prior
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install Pillow defusedxml numpy
+      - name: Train approved Crayon images only
+        run: |
+          python -m py_compile tools/crayon_curated.py
+          python -u tools/crayon_curated.py prior ${{ matrix.mode }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: villagerooms-crayon-curated-${{ matrix.mode }}
+          path: |
+            crayon-curated-results/
+            tools/crayon_curated.py
+            tools/collect_bmp_corpus.py
+            tools/byte_svg.py
+            tools/deep_repo_facts.py
+            .github/workflows/crayon-curated.yml
+          include-hidden-files: true
+          retention-days: 14
