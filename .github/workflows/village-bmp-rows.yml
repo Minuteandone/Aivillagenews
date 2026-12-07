@@ -1,0 +1,54 @@
+name: Villagerooms previous-row BMP training
+on:
+  workflow_dispatch:
+  push:
+    branches: [repo-fun-facts]
+    paths: ['.github/workflows/village-bmp-rows.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  train:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [all, split]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: village-bmp-training64
+          run-id: 47917635290
+          github-token: ${{ github.token }}
+          path: corpus-input
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install numpy Pillow defusedxml
+      - name: Validate and train raw BMP model
+        run: |
+          python -m py_compile tools/village_bmp_rows.py
+          python -u tools/village_bmp_rows.py --self-test
+          python -u tools/village_bmp_rows.py corpus-input/bmp-corpus ${{ matrix.mode }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: villagerooms-row-bmp-${{ matrix.mode }}
+          path: |
+            village-bmp-row-results/
+            tools/village_bmp_rows.py
+            tools/crayon_curated.py
+            tools/byte_svg.py
+            tools/collect_bmp_corpus.py
+            tools/deep_repo_facts.py
+            .github/workflows/village-bmp-rows.yml
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
