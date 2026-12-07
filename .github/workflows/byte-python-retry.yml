@@ -1,0 +1,49 @@
+name: Villagerooms Python training retry
+on:
+  workflow_dispatch:
+  push:
+    branches: [repo-fun-facts]
+    paths: ['.github/workflows/byte-python-retry.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [split, all]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: village-python-corpus
+          run-id: 47836900290
+          github-token: ${{ github.token }}
+          path: python-corpus
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install numpy defusedxml
+      - name: Train Python byte model
+        run: python -u tools/byte_python.py ${{ matrix.mode }} python-corpus python-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: village-python-model-${{ matrix.mode }}
+          path: |
+            python-results/
+            tools/byte_python.py
+            tools/byte_svg.py
+            tools/deep_repo_facts.py
+            .github/workflows/byte-python-retry.yml
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
