@@ -33,9 +33,11 @@ jobs:
       - name: Install CPU dependencies
         run: |
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install safetensors
+          python -m pip install numpy safetensors
+          python -c 'import numpy, torch; from safetensors.torch import save; assert save({"test": torch.zeros(1)})'
       - name: Verify reference source and run reconstruction
         run: |
+          git hash-object python-corpus/blobs/425205bcbfb7b8dde34c0cf900bfce2cd81ece60.py | grep -Fx 425205bcbfb7b8dde34c0cf900bfce2cd81ece60
           python -m py_compile tools/argon_gpt_still_lifes.py
           python -u tools/argon_gpt_still_lifes.py json-corpus
       - uses: actions/upload-artifact@v4
