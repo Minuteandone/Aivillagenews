@@ -73,7 +73,8 @@ def encode(raw):
     # Stored as compact int16 tensors to preserve large source files efficiently.
     d=torch.empty(len(raw)+2,dtype=torch.int16)
     d[0]=BOS; d[-1]=EOS
-    d[1:-1]=torch.frombuffer(bytearray(raw),dtype=torch.uint8)
+    if raw:
+        d[1:-1]=torch.frombuffer(bytearray(raw),dtype=torch.uint8)
     return d
 
 def batch(data, order):
