@@ -124,6 +124,7 @@ def sample_batch(model,prefix,configs,n):
     return [r.tobytes() for r in out]
 def train(rows,cache,out,mode,steps=3000):
     torch.manual_seed(42);rng=random.Random(42)
+    source_bytes=[(cache/r["file"]).read_bytes() for r in rows]
     all_clips=load(rows,cache);training=[c for c in all_clips if mode=="all" or c[0]["split"]=="train"]
     evaluation=[c for c in all_clips if mode=="all" or c[0]["split"]=="validation"]
     if not training or not evaluation:raise RuntimeError("Empty train/eval split")
@@ -154,7 +155,7 @@ def train(rows,cache,out,mode,steps=3000):
                 spans=[b[i:i+2048] for i in range(0,len(b)-2047,2048) if len(set(b[i:i+2048]))>8]
                 matches=0
                 for span in spans:
-                    if any(span in (cache/r["file"]).read_bytes() for r in rows):
+                    if any(span in raw for raw in source_bytes):
                         matches+=1;break
                 rec["checked_nonconstant_2048byte_spans"]=len(spans);rec["exact_source_match"]=bool(matches)
                 if not matches:
