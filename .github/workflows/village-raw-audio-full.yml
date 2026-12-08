@@ -1,0 +1,73 @@
+name: Villagerooms - Still Sounds full corpus
+on:
+  workflow_dispatch:
+  push:
+    branches: [repo-fun-facts]
+    paths: ['.github/workflows/village-raw-audio-full.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  train:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [all, split]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: village-deep-facts-files
+          run-id: 47712781213
+          github-token: ${{ github.token }}
+          path: census-input
+      - name: Find pinned file census
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          matches=[]
+          for p in Path("census-input").rglob("*.jsonl"):
+              try:
+                  with p.open() as f:
+                      for line in f:
+                          if line.strip():
+                              r=json.loads(line)
+                              if isinstance(r,dict) and "files" in r and "path_with_namespace" in r:matches.append(p)
+                              break
+              except (ValueError, OSError):pass
+          assert len(matches)==1, matches
+          Path("census-path.txt").write_text(str(matches[0]))
+          print("Pinned file census:",matches[0])
+          PY
+      - name: Install CPU PyTorch and audio tools
+        run: |
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install numpy
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - name: Verify decoder and model
+        run: |
+          python -m py_compile tools/village_raw_audio_full.py
+          python -u tools/village_raw_audio_full.py --self-test
+      - name: Collect and train 3000 steps
+        run: |
+          python -u tools/village_raw_audio_full.py --census "$(cat census-path.txt)" --mode ${{ matrix.mode }} --steps 3000
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: villagerooms-still-sounds-full-${{ matrix.mode }}
+          path: |
+            audio-results/
+            tools/village_raw_audio_full.py
+            tools/deep_repo_facts.py
+            .github/workflows/village-raw-audio-full.yml
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
