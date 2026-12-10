@@ -1,0 +1,52 @@
+name: Villagerooms - GPT-2 all-model retest
+on:
+  workflow_dispatch:
+  push:
+    branches: [repo-fun-facts]
+    paths: ['.github/workflows/gpt2-more-tests.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  retest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      HF_HUB_DISABLE_XET: '1'
+      TOKENIZERS_PARALLELISM: 'false'
+      OMP_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Download original experiment
+        uses: actions/download-artifact@v4
+        with:
+          name: gpt2-coordinate-still-life-report
+          run-id: 48439003379
+          github-token: ${{ github.token }}
+          path: prior
+      - name: Install identical CPU dependencies
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install transformers==4.51.3 huggingface-hub==0.30.2 safetensors==0.5.3 numpy==2.2.5
+      - name: Verify source and run all variants
+        run: |
+          python -m py_compile tools/gpt2_coordinate.py tools/gpt2_more_tests.py
+          cmp tools/gpt2_coordinate.py prior/gpt2-still-life-results/gpt2_coordinate.py
+          python -u tools/gpt2_more_tests.py --prior prior/gpt2-still-life-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpt2-still-life-all-model-retest
+          path: |
+            gpt2-more-tests/
+            tools/gpt2_more_tests.py
+            tools/gpt2_coordinate.py
+            .github/workflows/gpt2-more-tests.yml
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
